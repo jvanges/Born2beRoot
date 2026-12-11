@@ -1,0 +1,7 @@
+Port 4242
+PermitRootLogin no
+PermitEmptyPasswords no
+PasswordAuthentication yes
+KbdInteractiveAuthentication yes
+PubkeyAuthentication yes
+UsePAM yes

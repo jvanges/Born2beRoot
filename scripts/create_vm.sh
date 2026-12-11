@@ -1,7 +1,7 @@
 #!/bin/bash
 set -Eeuo pipefail
 
-ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 WORK="$ROOT/.work"
 SCRIPTS="$ROOT/scripts"
 ISO="$WORK/downloads/debian-13.8.0-amd64-netinst.iso"
@@ -31,6 +31,7 @@ if [ ! -f "$ISO" ]; then
 	curl -fL --retry 3 \
 		https://cdimage.debian.org/debian-cd/current/amd64/iso-cd/debian-13.8.0-amd64-netinst.iso \
 		-o "$ISO.part"
+	printf '3770c7a54890f7574a68a8b402e553806a81d6bccfb379554caad3a9a857931e  %s\n' "$ISO.part" | sha256sum -c -
 	mv "$ISO.part" "$ISO"
 fi
 printf '3770c7a54890f7574a68a8b402e553806a81d6bccfb379554caad3a9a857931e  %s\n' "$ISO" | sha256sum -c -
@@ -86,6 +87,7 @@ mkdir -p "$ISO_ROOT/born2beroot"
 cp "$WORK/firstboot.sh" "$ISO_ROOT/born2beroot/firstboot.sh"
 cp "$SCRIPTS/monitoring.sh" "$ISO_ROOT/born2beroot/monitoring.sh"
 cp "$SCRIPTS/born2beroot-firstboot.service" "$ISO_ROOT/born2beroot/"
+cp "$SCRIPTS/sshd_config" "$ISO_ROOT/born2beroot/sshd_config"
 cp "$WORK/id_ed25519.pub" "$ISO_ROOT/born2beroot/authorized_keys"
 cat > "$ISO_ROOT/isolinux/isolinux.cfg" <<'EOF'
 default auto
@@ -125,6 +127,13 @@ SSH_OPTIONS=(-i "$WORK/id_ed25519" -p 2222 -o BatchMode=yes
 echo 'Installation lancee ; attente du provisionnement (90 minutes maximum).'
 echo 'A la demande de la phrase secrete LUKS, executez scripts/unlock_vm.sh dans un autre terminal.'
 while (( SECONDS < 5400 )); do
+	if ssh "${SSH_OPTIONS[@]}" "$LOGIN@127.0.0.1" \
+		'test -f /var/lib/born2beroot-provision-failed' 2>/dev/null; then
+		echo 'Le provisionnement a echoue ; dernieres lignes du journal :' >&2
+		ssh "${SSH_OPTIONS[@]}" "$LOGIN@127.0.0.1" \
+			'tail -n 60 /var/log/born2beroot-setup.log' >&2 || true
+		exit 1
+	fi
 	if ssh "${SSH_OPTIONS[@]}" "$LOGIN@127.0.0.1" \
 		'test -f /var/lib/born2beroot-provisioned' 2>/dev/null; then
 		echo "VM prete. Identifiants locaux : $WORK/credentials.txt"

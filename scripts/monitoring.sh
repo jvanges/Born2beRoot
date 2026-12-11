@@ -33,6 +33,7 @@ while true; do
 		awk '/link\/ether/ {print $2; exit}')
 	sudo_commands=$(awk '/COMMAND=/ {count++} END {print count + 0}' \
 		/var/log/sudo/sudo.log 2>/dev/null)
+	sudo_commands=${sudo_commands:-0}
 
 	wall <<EOF
 #Architecture: ${architecture}

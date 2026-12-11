@@ -6,11 +6,20 @@ export LC_ALL=C
 LOGIN='__LOGIN__'
 LOG='/var/log/born2beroot-setup.log'
 MARKER='/var/lib/born2beroot-provisioned'
+FAILED_MARKER='/var/lib/born2beroot-provision-failed'
 exec > >(tee -a "$LOG") 2>&1
-trap 'echo "Echec du provisionnement a la ligne ${LINENO}." >&2' ERR
+on_error() {
+	status=$?
+	touch "$FAILED_MARKER"
+	chmod 0644 "$FAILED_MARKER" "$LOG"
+	echo "Echec du provisionnement a la ligne ${BASH_LINENO[0]}." >&2
+	exit "$status"
+}
+trap on_error ERR
+rm -f "$MARKER" "$FAILED_MARKER"
 
 for attempt in $(seq 1 60); do
-	if getent hosts deb.debian.org >/dev/null && \
+	if timeout 10 getent hosts deb.debian.org >/dev/null && \
 		curl -fsS --max-time 10 https://deb.debian.org/ >/dev/null; then
 		break
 	fi
@@ -21,11 +30,12 @@ for attempt in $(seq 1 60); do
 	sleep 5
 done
 
-apt-get update
-apt-get install -y --no-install-recommends \
+apt-get -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
+apt-get -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 \
+	install -y --no-install-recommends \
 	sudo ufw apparmor apparmor-utils libpam-pwquality openssh-server \
 	fail2ban lighttpd mariadb-server php-cli php-cgi php-mysql php-xml \
-	php-mbstring php-curl php-gd php-zip wp-cli curl wget ca-certificates
+	php-mbstring php-curl php-gd php-zip curl wget ca-certificates
 
 # Comptes, groupes et vieillissement des mots de passe.
 groupadd --force user42
@@ -142,7 +152,8 @@ GRANT ALL PRIVILEGES ON wordpress.* TO 'wordpress'@'localhost';
 FLUSH PRIVILEGES;
 EOF
 install -d -m 0755 /tmp/wordpress-download
-curl -fL --retry 3 https://wordpress.org/latest.tar.gz -o /tmp/wordpress-download/wordpress.tar.gz
+curl -fL --retry 3 --connect-timeout 15 --max-time 300 \
+	https://wordpress.org/latest.tar.gz -o /tmp/wordpress-download/wordpress.tar.gz
 tar -xzf /tmp/wordpress-download/wordpress.tar.gz -C /tmp/wordpress-download
 rm -rf /var/www/wordpress
 mv /tmp/wordpress-download/wordpress /var/www/wordpress
@@ -171,11 +182,25 @@ EOF
 chown -R www-data:www-data /var/www/wordpress
 find /var/www/wordpress -type d -exec chmod 0755 {} +
 find /var/www/wordpress -type f -exec chmod 0644 {} +
-runuser -u www-data -- wp core install \
-	--path=/var/www/wordpress --url='http://127.0.0.1:8080' \
-	--title='Born2beRoot' --admin_user="$LOGIN" \
-	--admin_password='__WP_PASSWORD__' --admin_email="$LOGIN@student.42.fr" \
-	--skip-email
+cat > /usr/local/lib/born2beroot/install_wordpress.php <<'EOF'
+<?php
+define('WP_INSTALLING', true);
+require '/var/www/wordpress/wp-load.php';
+require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+add_filter('pre_wp_mail', '__return_false');
+$result = wp_install('Born2beRoot', getenv('WP_ADMIN_USER'),
+	getenv('WP_ADMIN_EMAIL'), 0, '', getenv('WP_ADMIN_PASSWORD'), 'en_US');
+if (!is_array($result) || empty($result['user_id'])) {
+	fwrite(STDERR, "Echec de l'installation de WordPress.\n");
+	exit(1);
+}
+update_option('siteurl', 'http://127.0.0.1:8080');
+update_option('home', 'http://127.0.0.1:8080');
+EOF
+WP_ADMIN_USER="$LOGIN" WP_ADMIN_PASSWORD='__WP_PASSWORD__' \
+	WP_ADMIN_EMAIL="$LOGIN@student.42.fr" \
+	php /usr/local/lib/born2beroot/install_wordpress.php
+rm -f /usr/local/lib/born2beroot/install_wordpress.php
 lighttpd-enable-mod fastcgi
 lighttpd-enable-mod fastcgi-php
 cat > /etc/lighttpd/conf-available/90-wordpress.conf <<'EOF'
@@ -186,12 +211,15 @@ EOF
 ln -sfn /etc/lighttpd/conf-available/90-wordpress.conf /etc/lighttpd/conf-enabled/90-wordpress.conf
 lighttpd -tt -f /etc/lighttpd/lighttpd.conf
 systemctl restart lighttpd
-curl -fsS --max-time 20 http://127.0.0.1/ | grep -q 'Born2beRoot'
+curl -fsSL --max-time 20 \
+	--connect-to 127.0.0.1:8080:127.0.0.1:80 \
+	http://127.0.0.1:8080/ | grep -q 'Born2beRoot'
 
 # Nettoyage : les secrets d'installation ne restent pas dans un script sur la VM.
 rm -rf /tmp/wordpress-download
 apt-get clean
 chmod 0644 "$LOG"
+rm -f "$FAILED_MARKER"
 touch "$MARKER"
 chmod 0644 "$MARKER"
 systemctl disable born2beroot-firstboot.service

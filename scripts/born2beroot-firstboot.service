@@ -7,7 +7,8 @@ ConditionPathExists=!/var/lib/born2beroot-provisioned
 [Service]
 Type=oneshot
 ExecStart=/usr/local/sbin/born2beroot-firstboot
-TimeoutStartSec=0
+TimeoutStartSec=5400
+ExecStopPost=/bin/sh -c 'if [ ! -f /var/lib/born2beroot-provisioned ]; then touch /var/lib/born2beroot-provision-failed; chmod 0644 /var/lib/born2beroot-provision-failed; fi'
 
 [Install]
 WantedBy=multi-user.target

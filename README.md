@@ -24,7 +24,7 @@ The bonus configuration adds separate logical volumes, a functional WordPress si
 
 The virtual machine has a dynamically allocated **20 GiB VDI** disk. `/boot` is a 1 GiB unencrypted partition so that the system can initialize storage. The remaining space belongs to a LUKS-encrypted physical volume. LVM provides the following logical volumes:
 
-| Logical volume | Mount point | Size |
+| Logical volume | Mount point | Minimum size |
 |---|---|---:|
 | `root` | `/` | 4 GiB |
 | `swap` | swap | 1 GiB |
@@ -35,7 +35,7 @@ The virtual machine has a dynamically allocated **20 GiB VDI** disk. `/boot` is 
 | `srv` | `/srv` | 3 GiB |
 | `opt` | `/opt` | 1 GiB |
 
-This layout limits the impact of uncontrolled logs or temporary files and leaves some unallocated space in the volume group. The sizes are intentionally modest to avoid unnecessary virtual-disk use.
+This layout limits the impact of uncontrolled logs or temporary files. The listed sizes are the minima requested by the partitioning recipe; the installer may extend the final logical volume with the remaining volume-group space. The sizes are intentionally modest to avoid unnecessary virtual-disk use.
 
 ### Security and account design
 
@@ -71,7 +71,7 @@ VBoxManage startvm Born2beRoot
 ssh -p 4242 jvan-ges@<vm-ipv4-address>
 ```
 
-On the provisioning host, NAT forwarding also exposes SSH as `127.0.0.1:2222` and WordPress as <http://127.0.0.1:8080/>. Inside the VM, the site is available at <http://127.0.0.1/>. WordPress administration is under `/wp-admin/`.
+On the provisioning host, NAT forwarding exposes SSH as `127.0.0.1:2222` and WordPress as <http://127.0.0.1:8080/>. WordPress uses that host URL as its canonical address; port 8080 is a host-side NAT mapping to guest port 80. WordPress administration is under `/wp-admin/`.
 
 Passwords and the disk-encryption passphrase are intentionally not committed. They are stored in the provisioning host's local `.work/credentials.txt`, with permissions `0600`, and must be changed if disclosed.
 
@@ -90,7 +90,7 @@ sudo visudo -c
 sudo chage -l jvan-ges
 sudo journalctl -u ssh
 sudo fail2ban-client status sshd
-curl -I http://127.0.0.1/
+curl --connect-to 127.0.0.1:8080:127.0.0.1:80 -I http://127.0.0.1:8080/
 ```
 
 To create the account and group requested during peer evaluation:
@@ -128,4 +128,4 @@ Starting or modifying the VM changes the disk and therefore its signature. Keep 
 
 ### Use of AI
 
-AI was used to draft the VirtualBox/preseed automation, Debian security configuration, monitoring and validation scripts, and this documentation. It was also used to check shell syntax and to assist with functional testing. The configuration was reviewed against the project requirements and tested in the resulting VM. No AI service is required by the server at runtime.
+AI was used to draft the VirtualBox/preseed automation, Debian security configuration, monitoring and validation scripts, and this documentation. Static checks and ISO generation were performed during preparation; the supplied validation scripts test the resulting VM locally. No AI service is required by the server at runtime.

@@ -105,6 +105,8 @@ d-i preseed/late_command string \
 	cp /cdrom/born2beroot/monitoring.sh /target/usr/local/lib/born2beroot/monitoring.sh; \
 	cp /cdrom/born2beroot/firstboot.sh /target/usr/local/lib/born2beroot/firstboot.sh; \
 	cp /cdrom/born2beroot/born2beroot-firstboot.service /target/etc/systemd/system/; \
+	mkdir -p /target/etc/ssh/sshd_config.d; \
+	cp /cdrom/born2beroot/sshd_config /target/etc/ssh/sshd_config.d/99-born2beroot.conf; \
 	in-target systemctl enable born2beroot-firstboot.service; \
 	mkdir -p /target/home/__LOGIN__/.ssh; \
 	cp /cdrom/born2beroot/authorized_keys /target/home/__LOGIN__/.ssh/authorized_keys; \
