@@ -1,0 +1,46 @@
+#!/bin/bash
+set -u
+export LC_ALL=C
+LOGIN='__LOGIN__'
+PASS=0
+FAIL=0
+check() {
+	local label=$1
+	shift
+	if "$@" > /tmp/born2beroot-check.out 2>&1; then
+		printf 'OK   %s\n' "$label"
+		PASS=$((PASS + 1))
+	else
+		printf 'FAIL %s\n' "$label"
+		sed 's/^/     /' /tmp/born2beroot-check.out
+		FAIL=$((FAIL + 1))
+	fi
+}
+
+check 'Hostname login42' test "$(hostname)" = "${LOGIN}42"
+check 'Compte et groupes obligatoires' bash -c "id '$LOGIN' && id -nG '$LOGIN' | tr ' ' '\n' | grep -qx user42 && id -nG '$LOGIN' | tr ' ' '\n' | grep -qx sudo"
+check 'SSH port 4242 et root refuse' bash -c "sshd -T | grep -qx 'port 4242' && sshd -T | grep -qx 'permitrootlogin no'"
+check 'UFW actif au demarrage' bash -c "systemctl is-enabled ufw && ufw status | grep -q 'Status: active'"
+check 'UFW ouvre seulement SSH et WordPress' bash -c "ufw status | grep -E '^4242/tcp +ALLOW' && ufw status | grep -E '^80/tcp +ALLOW' && ! ufw status | grep -E '^(22|21|25|53|443)(/tcp|/udp)? +ALLOW'"
+check 'AppArmor actif et active' bash -c 'aa-status --enabled && systemctl is-enabled apparmor && systemctl is-active apparmor'
+check 'Vieillissement des mots de passe' bash -c "grep -Eq '^PASS_MAX_DAYS +30$' /etc/login.defs && grep -Eq '^PASS_MIN_DAYS +2$' /etc/login.defs && grep -Eq '^PASS_WARN_AGE +7$' /etc/login.defs && chage -l '$LOGIN' | grep -q 'Maximum number of days.*: 30' && chage -l root | grep -q 'Minimum number of days.*: 2'"
+check 'Complexite des mots de passe' bash -c "grep -Eq '^minlen = 10$' /etc/security/pwquality.conf && grep -Eq '^maxrepeat = 3$' /etc/security/pwquality.conf && grep -Eq '^dcredit = -1$' /etc/security/pwquality.conf && grep -Eq '^ucredit = -1$' /etc/security/pwquality.conf && grep -Eq '^lcredit = -1$' /etc/security/pwquality.conf && grep -Eq '^enforce_for_root$' /etc/security/pwquality.conf && grep -q 'pam_pwquality.so difok=7' /etc/pam.d/common-password"
+check 'sudo strict et journalise' bash -c "visudo -cf /etc/sudoers && grep -q '^Defaults passwd_tries=3$' /etc/sudoers.d/99-born2beroot && grep -q '^Defaults badpass_message=' /etc/sudoers.d/99-born2beroot && grep -q '^Defaults log_input$' /etc/sudoers.d/99-born2beroot && grep -q '^Defaults log_output$' /etc/sudoers.d/99-born2beroot && grep -q '^Defaults requiretty$' /etc/sudoers.d/99-born2beroot && grep -q '^Defaults secure_path=' /etc/sudoers.d/99-born2beroot"
+check 'Partition chiffree et LVM' bash -c "lsblk -no TYPE /dev/sda | grep -qx crypt && findmnt -n -o SOURCE / | grep -q '^/dev/mapper/system-root$'"
+check 'Volumes LVM du bonus' bash -c 'for volume in root swap home var tmp var_log srv opt; do lvs --noheadings -o lv_name system | tr -d " " | grep -qx "$volume" || exit 1; done'
+check 'Aucun serveur graphique' bash -c "! dpkg-query -W -f='\${binary:Package}\n' 2>/dev/null | grep -E '^(xorg|xserver-xorg|wayland|gdm3|sddm)(:|$)'"
+for service in ssh cron mariadb lighttpd fail2ban; do
+	check "Service $service actif" systemctl is-active "$service"
+done
+check 'WordPress est installe' runuser -u www-data -- wp core is-installed --path=/var/www/wordpress
+check 'WordPress repond en HTTP' bash -c "curl -fsS --max-time 15 http://127.0.0.1/ | grep -q 'Born2beRoot'"
+check 'Base WordPress accessible' mariadb -e 'SELECT COUNT(*) FROM wordpress.wp_users'
+check 'Fail2ban surveille SSH' bash -c "fail2ban-client status sshd | grep -q 'Currently failed'"
+check 'Monitoring actif' pgrep -f '^/bin/bash /usr/local/bin/monitoring.sh$'
+check 'Cron lance le monitoring au boot' grep -q '^@reboot root /usr/local/bin/monitoring.sh$' /etc/cron.d/born2beroot-monitoring
+check 'Sortie complete du monitoring' bash -c "script -qec 'timeout 4 /usr/local/bin/monitoring.sh' /tmp/born2beroot-monitor.out >/dev/null 2>&1; for label in Architecture 'Physical CPU' vCPU 'Memory Usage' 'Disk Usage' 'CPU load' 'Last boot' 'LVM use' 'TCP Connections' 'User log' Network Sudo; do grep -q \"#\$label:\" /tmp/born2beroot-monitor.out || exit 1; done"
+check 'Commande sudo journalisee' bash -c "grep -q 'COMMAND=' /var/log/sudo/sudo.log"
+
+rm -f /tmp/born2beroot-check.out /tmp/born2beroot-monitor.out
+printf '\nResultat : %d reussites, %d echecs.\n' "$PASS" "$FAIL"
+test "$FAIL" -eq 0

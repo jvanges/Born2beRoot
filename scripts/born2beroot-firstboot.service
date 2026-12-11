@@ -1,0 +1,13 @@
+[Unit]
+Description=Provisionnement automatique Born2beRoot
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=!/var/lib/born2beroot-provisioned
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/born2beroot-firstboot
+TimeoutStartSec=0
+
+[Install]
+WantedBy=multi-user.target

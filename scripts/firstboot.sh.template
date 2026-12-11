@@ -1,0 +1,202 @@
+#!/bin/bash
+set -Eeuo pipefail
+
+export DEBIAN_FRONTEND=noninteractive
+export LC_ALL=C
+LOGIN='__LOGIN__'
+LOG='/var/log/born2beroot-setup.log'
+MARKER='/var/lib/born2beroot-provisioned'
+exec > >(tee -a "$LOG") 2>&1
+trap 'echo "Echec du provisionnement a la ligne ${LINENO}." >&2' ERR
+
+for attempt in $(seq 1 60); do
+	if getent hosts deb.debian.org >/dev/null && \
+		curl -fsS --max-time 10 https://deb.debian.org/ >/dev/null; then
+		break
+	fi
+	if [ "$attempt" -eq 60 ]; then
+		echo 'Le reseau Debian est indisponible.' >&2
+		exit 1
+	fi
+	sleep 5
+done
+
+apt-get update
+apt-get install -y --no-install-recommends \
+	sudo ufw apparmor apparmor-utils libpam-pwquality openssh-server \
+	fail2ban lighttpd mariadb-server php-cli php-cgi php-mysql php-xml \
+	php-mbstring php-curl php-gd php-zip wp-cli curl wget ca-certificates
+
+# Comptes, groupes et vieillissement des mots de passe.
+groupadd --force user42
+usermod --append --groups user42,sudo "$LOGIN"
+sed -i -E \
+	-e 's/^PASS_MAX_DAYS[[:space:]]+.*/PASS_MAX_DAYS   30/' \
+	-e 's/^PASS_MIN_DAYS[[:space:]]+.*/PASS_MIN_DAYS   2/' \
+	-e 's/^PASS_WARN_AGE[[:space:]]+.*/PASS_WARN_AGE   7/' /etc/login.defs
+chage --maxdays 30 --mindays 2 --warndays 7 root
+chage --maxdays 30 --mindays 2 --warndays 7 "$LOGIN"
+cat > /etc/security/pwquality.conf <<'EOF'
+minlen = 10
+dcredit = -1
+ucredit = -1
+lcredit = -1
+ocredit = 0
+maxrepeat = 3
+usercheck = 1
+enforce_for_root
+EOF
+cat > /etc/pam.d/common-password <<'EOF'
+password requisite pam_pwquality.so retry=3
+password [success=1 default=ignore] pam_succeed_if.so user = root
+password requisite pam_pwquality.so difok=7
+password [success=1 default=ignore] pam_unix.so obscure use_authtok try_first_pass yescrypt
+password requisite pam_deny.so
+password required pam_permit.so
+EOF
+printf 'root:%s\n%s:%s\n' '__ROOT_PASSWORD__' "$LOGIN" '__USER_PASSWORD__' | chpasswd
+
+# Configuration stricte de sudo.
+install -d -m 0700 /var/log/sudo
+cat > /etc/sudoers.d/99-born2beroot <<'EOF'
+Defaults passwd_tries=3
+Defaults badpass_message="Acces refuse : mot de passe sudo incorrect."
+Defaults log_input
+Defaults log_output
+Defaults iolog_dir="/var/log/sudo"
+Defaults logfile="/var/log/sudo/sudo.log"
+Defaults requiretty
+Defaults secure_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin"
+EOF
+chmod 0440 /etc/sudoers.d/99-born2beroot
+visudo -cf /etc/sudoers >/dev/null
+
+# SSH : aucun compte root distant, mais les nouveaux comptes restent autorises.
+cat > /etc/ssh/sshd_config.d/99-born2beroot.conf <<'EOF'
+Port 4242
+PermitRootLogin no
+PermitEmptyPasswords no
+PasswordAuthentication yes
+KbdInteractiveAuthentication yes
+PubkeyAuthentication yes
+UsePAM yes
+EOF
+sshd -t
+systemctl enable ssh
+systemctl restart ssh
+
+# Journal persistant et protection contre les attaques SSH par force brute.
+install -d -m 0755 /var/log/journal
+cat > /etc/systemd/journald.conf.d/persistent.conf <<'EOF'
+[Journal]
+Storage=persistent
+EOF
+systemctl restart systemd-journald
+cat > /etc/fail2ban/jail.d/sshd.local <<'EOF'
+[sshd]
+enabled = true
+port = 4242
+backend = systemd
+maxretry = 3
+findtime = 10m
+bantime = 10m
+EOF
+systemctl enable fail2ban
+systemctl restart fail2ban
+
+# Pare-feu : SSH obligatoire, HTTP uniquement pour le bonus WordPress.
+ufw --force reset
+ufw default deny incoming
+ufw default allow outgoing
+ufw allow 4242/tcp comment 'SSH Born2beRoot'
+ufw allow 80/tcp comment 'WordPress bonus'
+ufw --force enable
+systemctl enable ufw
+
+# AppArmor doit etre actif des le demarrage.
+systemctl enable apparmor
+systemctl restart apparmor
+
+# Monitoring sur tous les terminaux, immediatement puis toutes les dix minutes.
+install -m 0755 /usr/local/lib/born2beroot/monitoring.sh /usr/local/bin/monitoring.sh
+cat > /etc/cron.d/born2beroot-monitoring <<'EOF'
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+@reboot root /usr/local/bin/monitoring.sh
+EOF
+chmod 0644 /etc/cron.d/born2beroot-monitoring
+systemctl enable cron
+systemctl restart cron
+systemd-run --unit=born2beroot-monitoring-current \
+	--description='Monitoring Born2beRoot pour la session courante' \
+	/usr/local/bin/monitoring.sh
+
+# WordPress avec MariaDB, PHP-CGI et lighttpd.
+systemctl enable mariadb lighttpd
+systemctl start mariadb
+mariadb <<EOF
+CREATE DATABASE IF NOT EXISTS wordpress CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE USER IF NOT EXISTS 'wordpress'@'localhost' IDENTIFIED BY '__DB_PASSWORD__';
+ALTER USER 'wordpress'@'localhost' IDENTIFIED BY '__DB_PASSWORD__';
+GRANT ALL PRIVILEGES ON wordpress.* TO 'wordpress'@'localhost';
+FLUSH PRIVILEGES;
+EOF
+install -d -m 0755 /tmp/wordpress-download
+curl -fL --retry 3 https://wordpress.org/latest.tar.gz -o /tmp/wordpress-download/wordpress.tar.gz
+tar -xzf /tmp/wordpress-download/wordpress.tar.gz -C /tmp/wordpress-download
+rm -rf /var/www/wordpress
+mv /tmp/wordpress-download/wordpress /var/www/wordpress
+cat > /var/www/wordpress/wp-config.php <<EOF
+<?php
+define('DB_NAME', 'wordpress');
+define('DB_USER', 'wordpress');
+define('DB_PASSWORD', '__DB_PASSWORD__');
+define('DB_HOST', 'localhost');
+define('DB_CHARSET', 'utf8mb4');
+define('DB_COLLATE', '');
+define('AUTH_KEY',         '$(openssl rand -base64 48)');
+define('SECURE_AUTH_KEY',  '$(openssl rand -base64 48)');
+define('LOGGED_IN_KEY',    '$(openssl rand -base64 48)');
+define('NONCE_KEY',        '$(openssl rand -base64 48)');
+define('AUTH_SALT',        '$(openssl rand -base64 48)');
+define('SECURE_AUTH_SALT', '$(openssl rand -base64 48)');
+define('LOGGED_IN_SALT',   '$(openssl rand -base64 48)');
+define('NONCE_SALT',       '$(openssl rand -base64 48)');
+\$table_prefix = 'wp_';
+define('WP_DEBUG', false);
+define('FS_METHOD', 'direct');
+if (!defined('ABSPATH')) { define('ABSPATH', __DIR__ . '/'); }
+require_once ABSPATH . 'wp-settings.php';
+EOF
+chown -R www-data:www-data /var/www/wordpress
+find /var/www/wordpress -type d -exec chmod 0755 {} +
+find /var/www/wordpress -type f -exec chmod 0644 {} +
+runuser -u www-data -- wp core install \
+	--path=/var/www/wordpress --url='http://127.0.0.1:8080' \
+	--title='Born2beRoot' --admin_user="$LOGIN" \
+	--admin_password='__WP_PASSWORD__' --admin_email="$LOGIN@student.42.fr" \
+	--skip-email
+lighttpd-enable-mod fastcgi
+lighttpd-enable-mod fastcgi-php
+cat > /etc/lighttpd/conf-available/90-wordpress.conf <<'EOF'
+server.document-root = "/var/www/wordpress"
+index-file.names = ("index.php", "index.html")
+dir-listing.activate = "disable"
+EOF
+ln -sfn /etc/lighttpd/conf-available/90-wordpress.conf /etc/lighttpd/conf-enabled/90-wordpress.conf
+lighttpd -tt -f /etc/lighttpd/lighttpd.conf
+systemctl restart lighttpd
+curl -fsS --max-time 20 http://127.0.0.1/ | grep -q 'Born2beRoot'
+
+# Nettoyage : les secrets d'installation ne restent pas dans un script sur la VM.
+rm -rf /tmp/wordpress-download
+apt-get clean
+chmod 0644 "$LOG"
+touch "$MARKER"
+chmod 0644 "$MARKER"
+systemctl disable born2beroot-firstboot.service
+rm -f /usr/local/sbin/born2beroot-firstboot /usr/local/lib/born2beroot/firstboot.sh
+rm -f /etc/systemd/system/born2beroot-firstboot.service
+systemctl daemon-reload
+sync
+echo 'Provisionnement Born2beRoot termine avec succes.'

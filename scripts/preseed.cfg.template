@@ -1,0 +1,114 @@
+# Installation automatique de Debian stable, sans interface graphique.
+d-i debian-installer/locale string en_US.UTF-8
+d-i keyboard-configuration/xkb-keymap select fr
+d-i netcfg/choose_interface select auto
+d-i netcfg/get_hostname string __LOGIN__42
+d-i netcfg/get_domain string local
+d-i netcfg/hostname string __LOGIN__42
+d-i mirror/country string manual
+d-i mirror/http/hostname string deb.debian.org
+d-i mirror/http/directory string /debian
+d-i mirror/http/proxy string
+
+d-i passwd/root-password password __INSTALL_ROOT_PASSWORD__
+d-i passwd/root-password-again password __INSTALL_ROOT_PASSWORD__
+d-i passwd/make-user boolean true
+d-i passwd/user-fullname string __LOGIN__
+d-i passwd/username string __LOGIN__
+d-i passwd/user-password password __INSTALL_USER_PASSWORD__
+d-i passwd/user-password-again password __INSTALL_USER_PASSWORD__
+
+d-i clock-setup/utc boolean true
+d-i time/zone string Europe/Paris
+d-i clock-setup/ntp boolean true
+
+d-i partman-auto/disk string /dev/sda
+d-i partman-auto/method string crypto
+d-i partman-auto-lvm/new_vg_name string system
+d-i partman-auto-lvm/guided_size string max
+d-i partman-auto/choose_recipe select born2beroot
+d-i partman-auto/expert_recipe string \
+	born2beroot :: \
+		1024 1024 1024 ext4 \
+			$primary{ } $bootable{ } $defaultignore{ } \
+			method{ format } format{ } use_filesystem{ } \
+			filesystem{ ext4 } mountpoint{ /boot } \
+		. \
+		4096 4096 4096 ext4 \
+			$lvmok{ } lv_name{ root } in_vg{ system } \
+			method{ format } format{ } use_filesystem{ } \
+			filesystem{ ext4 } mountpoint{ / } \
+		. \
+		1024 1024 1024 linux-swap \
+			$lvmok{ } lv_name{ swap } in_vg{ system } \
+			method{ swap } format{ } \
+		. \
+		3072 3072 3072 ext4 \
+			$lvmok{ } lv_name{ home } in_vg{ system } \
+			method{ format } format{ } use_filesystem{ } \
+			filesystem{ ext4 } mountpoint{ /home } \
+		. \
+		3072 3072 3072 ext4 \
+			$lvmok{ } lv_name{ var } in_vg{ system } \
+			method{ format } format{ } use_filesystem{ } \
+			filesystem{ ext4 } mountpoint{ /var } \
+		. \
+		1024 1024 1024 ext4 \
+			$lvmok{ } lv_name{ tmp } in_vg{ system } \
+			method{ format } format{ } use_filesystem{ } \
+			filesystem{ ext4 } mountpoint{ /tmp } \
+		. \
+		2048 2048 2048 ext4 \
+			$lvmok{ } lv_name{ var_log } in_vg{ system } \
+			method{ format } format{ } use_filesystem{ } \
+			filesystem{ ext4 } mountpoint{ /var/log } \
+		. \
+		3072 3072 3072 ext4 \
+			$lvmok{ } lv_name{ srv } in_vg{ system } \
+			method{ format } format{ } use_filesystem{ } \
+			filesystem{ ext4 } mountpoint{ /srv } \
+		. \
+		1024 1024 1024 ext4 \
+			$lvmok{ } lv_name{ opt } in_vg{ system } \
+			method{ format } format{ } use_filesystem{ } \
+			filesystem{ ext4 } mountpoint{ /opt } \
+		.
+d-i partman-lvm/device_remove_lvm boolean true
+d-i partman-md/device_remove_md boolean true
+d-i partman-lvm/confirm boolean true
+d-i partman-lvm/confirm_nooverwrite boolean true
+d-i partman-auto-crypto/erase_disks boolean false
+d-i partman-crypto/passphrase password __LUKS_PASSWORD__
+d-i partman-crypto/passphrase-again password __LUKS_PASSWORD__
+d-i partman-basicfilesystems/no_mount_point boolean false
+d-i partman-partitioning/confirm_write_new_label boolean true
+d-i partman/choose_partition select finish
+d-i partman/confirm boolean true
+d-i partman/confirm_nooverwrite boolean true
+d-i partman/mount_style select uuid
+
+d-i apt-setup/cdrom/set-first boolean false
+d-i apt-setup/disable-cdrom-entries boolean true
+tasksel tasksel/first multiselect standard
+d-i pkgsel/include string openssh-server sudo curl ca-certificates
+d-i pkgsel/upgrade select full-upgrade
+popularity-contest popularity-contest/participate boolean false
+
+d-i grub-installer/only_debian boolean true
+d-i grub-installer/with_other_os boolean true
+d-i grub-installer/bootdev string /dev/sda
+
+d-i preseed/late_command string \
+	cp /cdrom/born2beroot/firstboot.sh /target/usr/local/sbin/born2beroot-firstboot; \
+	chmod 0700 /target/usr/local/sbin/born2beroot-firstboot; \
+	mkdir -p /target/usr/local/lib/born2beroot; \
+	cp /cdrom/born2beroot/monitoring.sh /target/usr/local/lib/born2beroot/monitoring.sh; \
+	cp /cdrom/born2beroot/firstboot.sh /target/usr/local/lib/born2beroot/firstboot.sh; \
+	cp /cdrom/born2beroot/born2beroot-firstboot.service /target/etc/systemd/system/; \
+	in-target systemctl enable born2beroot-firstboot.service; \
+	mkdir -p /target/home/__LOGIN__/.ssh; \
+	cp /cdrom/born2beroot/authorized_keys /target/home/__LOGIN__/.ssh/authorized_keys; \
+	chown -R __LOGIN__:__LOGIN__ /target/home/__LOGIN__/.ssh; \
+	chmod 0700 /target/home/__LOGIN__/.ssh; \
+	chmod 0600 /target/home/__LOGIN__/.ssh/authorized_keys
+d-i finish-install/reboot_in_progress note
