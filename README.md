@@ -4,78 +4,78 @@
 
 ## Description
 
-Born2beRoot is a system-administration project whose goal is to build and secure a small virtual server. The server runs without a graphical interface and uses encrypted LVM storage, SSH on port 4242, a restrictive firewall, mandatory access control, a strong password policy, and audited `sudo` access. A monitoring script broadcasts the machine's main metrics every ten minutes.
+Born2beRoot est un projet d'administration système dont l'objectif est de construire et de sécuriser un petit serveur virtuel. Le serveur fonctionne sans interface graphique et utilise un stockage LVM chiffré, SSH sur le port 4242, un pare-feu restrictif, du contrôle d'accès obligatoire, une politique de mots de passe robuste et un accès `sudo` audité. Un script de surveillance diffuse les principales métriques de la machine toutes les dix minutes.
 
-The bonus configuration adds separate logical volumes, a functional WordPress site served by lighttpd with MariaDB and PHP, and Fail2ban to protect SSH against repeated authentication failures.
+La partie bonus ajoute des volumes logiques distincts, un site WordPress fonctionnel servi par lighttpd avec MariaDB et PHP, ainsi que Fail2ban pour protéger SSH contre les échecs d'authentification répétés.
 
-## Project description
+## Project description — Description du projet
 
-### Operating system choice
+### Choix du système d'exploitation
 
-**Debian 13.8 stable** was selected because its installer, package ecosystem, documentation, and AppArmor integration are approachable and well established. Its conservative stable branch is appropriate for a small server. Rocky Linux is also stable and has excellent enterprise support, but its DNF/RPM tooling and SELinux administration have a steeper learning curve for this project.
+**Debian 13.8 stable** a été retenu pour la simplicité de son installateur, la richesse de sa documentation, son vaste écosystème de paquets et son intégration d'AppArmor. Sa branche stable, volontairement conservatrice, convient bien à un petit serveur. Rocky Linux constitue également un choix stable et bénéficie d'un excellent suivi dans le monde de l'entreprise, mais l'administration de DNF/RPM et de SELinux présente une courbe d'apprentissage plus importante pour ce projet.
 
-- **Debian vs Rocky Linux:** Debian uses APT and `.deb` packages; Rocky uses DNF and `.rpm` packages and tracks RHEL. Debian defaults to AppArmor, while Rocky uses SELinux. Both provide stable, secure server systems.
-- **APT vs APTitude:** `apt` is the standard command-line package-management interface used for installation and upgrades. `aptitude` is an alternative high-level frontend with an interactive interface and different dependency-resolution tools; both operate on Debian's package system.
-- **AppArmor vs SELinux:** both provide mandatory access control. AppArmor policies generally confine programs using path-based profiles and are comparatively straightforward to read. SELinux applies label-based type enforcement and offers very fine-grained control, but policy administration is more complex.
-- **UFW vs firewalld:** UFW provides a simple rule-oriented command interface. Firewalld organizes interfaces and rules into zones and supports dynamic runtime changes. On current Debian, UFW uses the kernel's nftables framework through the system firewall backend.
-- **VirtualBox vs UTM:** VirtualBox is cross-platform and directly manages x86 virtual machines. UTM is a macOS frontend built around QEMU and is particularly useful on Apple Silicon, where it supports native ARM virtualization and emulated x86 systems. VirtualBox was used here because the host is Linux x86_64.
+- **Debian et Rocky Linux :** Debian utilise APT et des paquets `.deb` ; Rocky utilise DNF, des paquets `.rpm` et suit RHEL. Debian utilise AppArmor par défaut, tandis que Rocky utilise SELinux. Les deux distributions permettent de construire des serveurs stables et sécurisés.
+- **APT et APTitude :** `apt` est l'interface standard en ligne de commande utilisée pour installer et mettre à jour les paquets. `aptitude` est une autre interface de haut niveau, notamment interactive, qui dispose de ses propres outils de résolution des dépendances. Les deux s'appuient sur le système de paquets Debian.
+- **AppArmor et SELinux :** ces deux mécanismes assurent du contrôle d'accès obligatoire. Les profils AppArmor confinent généralement les programmes selon des chemins et restent relativement simples à lire. SELinux applique un contrôle fondé sur des étiquettes et des types, plus fin mais plus complexe à administrer.
+- **UFW et firewalld :** UFW fournit une interface simple, orientée règles. Firewalld organise les interfaces et les règles en zones et permet des modifications dynamiques à chaud. Sur une Debian actuelle, UFW s'appuie sur le cadre nftables du noyau par l'intermédiaire du système de pare-feu.
+- **VirtualBox et UTM :** VirtualBox est multiplateforme et gère directement des machines virtuelles x86. UTM est une interface macOS construite autour de QEMU, particulièrement utile sur Apple Silicon pour virtualiser ARM nativement ou émuler x86. VirtualBox est utilisé ici parce que l'hôte retenu est un système Linux x86_64.
 
-### Storage and partitioning
+### Stockage et partitionnement
 
-The virtual machine has a dynamically allocated **20 GiB VDI** disk. `/boot` is a 1 GiB unencrypted partition so that the system can initialize storage. The remaining space belongs to a LUKS-encrypted physical volume. LVM provides the following logical volumes:
+La machine virtuelle possède un disque **VDI de 20 Gio**, alloué dynamiquement. `/boot` occupe une partition non chiffrée de 1 Gio afin de permettre l'initialisation du stockage. L'espace restant appartient à un volume physique chiffré par LUKS. LVM fournit les volumes logiques suivants :
 
-| Logical volume | Mount point | Minimum size |
+| Volume logique | Point de montage | Taille minimale |
 |---|---|---:|
-| `root` | `/` | 4 GiB |
-| `swap` | swap | 1 GiB |
-| `home` | `/home` | 3 GiB |
-| `var` | `/var` | 3 GiB |
-| `tmp` | `/tmp` | 1 GiB |
-| `var_log` | `/var/log` | 2 GiB |
-| `srv` | `/srv` | 3 GiB |
-| `opt` | `/opt` | 1 GiB |
+| `root` | `/` | 4 Gio |
+| `swap` | swap | 1 Gio |
+| `home` | `/home` | 3 Gio |
+| `var` | `/var` | 3 Gio |
+| `tmp` | `/tmp` | 1 Gio |
+| `var_log` | `/var/log` | 2 Gio |
+| `srv` | `/srv` | 3 Gio |
+| `opt` | `/opt` | 1 Gio |
 
-This layout limits the impact of uncontrolled logs or temporary files. The listed sizes are the minima requested by the partitioning recipe; the installer may extend the final logical volume with the remaining volume-group space. The sizes are intentionally modest to avoid unnecessary virtual-disk use.
+Cette organisation limite les conséquences d'une croissance incontrôlée des journaux ou des fichiers temporaires. Les tailles indiquées sont les minima demandés par la recette de partitionnement ; l'installateur peut agrandir le dernier volume logique avec l'espace restant du groupe de volumes. Les tailles restent volontairement modestes afin d'éviter une consommation inutile du disque virtuel.
 
-### Security and account design
+### Sécurité et gestion des comptes
 
-- The hostname is `jvan-ges42`; the `jvan-ges` account belongs to `user42` and `sudo`.
-- SSH listens on **4242**, accepts ordinary user accounts, and refuses direct root login.
-- UFW starts with the machine, denies incoming traffic by default, and allows only **4242/tcp** and **80/tcp**. Port 80 is exclusively required by the WordPress bonus.
-- AppArmor is enabled at startup.
-- Passwords expire after 30 days, cannot be changed more than once every two days, and produce a warning seven days before expiration.
-- `pam_pwquality` requires at least ten characters, one uppercase letter, one lowercase letter, and one digit. It rejects a username contained in a password and more than three consecutive identical characters. Non-root passwords must contain at least seven characters absent from the previous password; the PAM stack exempts root from that last comparison while enforcing the other rules for root.
-- `sudo` permits three password attempts, displays a custom error, requires a TTY, restricts executable search paths, and logs commands plus terminal input and output under `/var/log/sudo/`.
-- Fail2ban monitors SSH and temporarily bans clients after repeated failures. It was chosen as the additional service because it directly reinforces the exposed administrative service without duplicating the web stack.
+- Le hostname est `jvan-ges42` ; le compte `jvan-ges` appartient aux groupes `user42` et `sudo`.
+- SSH écoute sur le port **4242**, accepte les comptes utilisateurs ordinaires et refuse la connexion directe de root.
+- UFW démarre avec la machine, refuse le trafic entrant par défaut et autorise uniquement **4242/tcp** et **80/tcp**. Le port 80 est exclusivement nécessaire au bonus WordPress.
+- AppArmor est activé au démarrage.
+- Les mots de passe expirent après 30 jours, ne peuvent pas être modifiés plus d'une fois tous les deux jours et produisent un avertissement sept jours avant leur expiration.
+- `pam_pwquality` exige au moins dix caractères, une majuscule, une minuscule et un chiffre. Il refuse un mot de passe contenant le nom d'utilisateur ou plus de trois caractères identiques consécutifs. Hors root, le nouveau mot de passe doit contenir au moins sept caractères absents de l'ancien ; la pile PAM exempte root de cette dernière comparaison tout en lui appliquant les autres règles.
+- `sudo` autorise trois tentatives, affiche un message personnalisé, exige un TTY, restreint les chemins de recherche des exécutables et journalise les commandes ainsi que leurs entrées et sorties dans `/var/log/sudo/`.
+- Fail2ban surveille SSH et bannit temporairement les clients après plusieurs échecs. Ce service supplémentaire a été choisi parce qu'il renforce directement le service d'administration exposé sans faire doublon avec la pile web.
 
-### Services installed
+### Services installés
 
-Only server-side services are installed; there is no X.org, Wayland, desktop environment, or graphical server. OpenSSH, cron, UFW, AppArmor, MariaDB, lighttpd, PHP-CGI, and Fail2ban are enabled. WordPress uses its own database and a dedicated MariaDB account with privileges limited to that database.
+Seuls des services destinés au serveur sont installés : aucun serveur X.org, Wayland, environnement de bureau ou serveur graphique n'est présent. OpenSSH, cron, UFW, AppArmor, MariaDB, lighttpd, PHP-CGI et Fail2ban sont activés. WordPress utilise sa propre base de données et un compte MariaDB dédié dont les privilèges sont limités à cette base.
 
-`/usr/local/bin/monitoring.sh` is launched by root's cron configuration at boot. It prints architecture, CPU, memory, disk, load, boot time, LVM, connections, users, network, and `sudo` metrics through `wall`, then sleeps for 600 seconds. To interrupt it during evaluation without editing the file:
+`/usr/local/bin/monitoring.sh` est lancé au démarrage par la configuration cron de root. Il affiche l'architecture, les processeurs, la mémoire, le disque, la charge, le dernier démarrage, LVM, les connexions, les utilisateurs, le réseau et les métriques `sudo` au moyen de `wall`, puis attend 600 secondes. Pour l'interrompre pendant l'évaluation sans modifier le fichier :
 
 ```sh
 sudo pkill -f '^/bin/bash /usr/local/bin/monitoring.sh$'
 ```
 
-Restarting the VM starts it again through cron.
+Un redémarrage de la VM le relance par l'intermédiaire de cron.
 
 ## Instructions
 
-### Start and access the virtual machine
+### Démarrer la machine virtuelle et y accéder
 
-Start **Born2beRoot** in VirtualBox and enter the LUKS passphrase at the console. A graphical interface is needed only on the VirtualBox host to enter that passphrase; none is installed in the guest.
+Démarrez **Born2beRoot** dans VirtualBox et saisissez la phrase secrète LUKS dans la console. Une interface graphique est nécessaire uniquement sur l'hôte VirtualBox pour saisir cette phrase ; aucune n'est installée dans l'invité.
 
 ```sh
 VBoxManage startvm Born2beRoot
-ssh -p 4242 jvan-ges@<vm-ipv4-address>
+ssh -p 4242 jvan-ges@<adresse-ipv4-vm>
 ```
 
-On the provisioning host, NAT forwarding exposes SSH as `127.0.0.1:2222` and WordPress as <http://127.0.0.1:8080/>. WordPress uses that host URL as its canonical address; port 8080 is a host-side NAT mapping to guest port 80. WordPress administration is under `/wp-admin/`.
+Sur l'hôte de provisionnement, la redirection NAT expose SSH sous `127.0.0.1:2222` et WordPress à l'adresse <http://127.0.0.1:8080/>. WordPress utilise cette adresse comme URL canonique : le port 8080 de l'hôte est redirigé vers le port 80 de l'invité. L'administration WordPress se trouve sous `/wp-admin/`.
 
-Passwords and the disk-encryption passphrase are intentionally not committed. They are stored in the provisioning host's local `.work/credentials.txt`, with permissions `0600`, and must be changed if disclosed.
+Les mots de passe et la phrase secrète du disque ne sont volontairement pas commités. Ils sont conservés dans `.work/credentials.txt` sur l'hôte de provisionnement, avec les permissions `0600`, et doivent être changés s'ils sont divulgués.
 
-### Useful administration and verification commands
+### Commandes utiles d'administration et de vérification
 
 ```sh
 hostnamectl
@@ -85,7 +85,7 @@ sudo lvs
 sudo ss -tulpn
 sudo ufw status verbose
 sudo aa-status
-ssh -p 4242 root@<vm-ipv4-address>  # must be refused
+ssh -p 4242 root@<adresse-ipv4-vm>  # doit être refusé
 sudo visudo -c
 sudo chage -l jvan-ges
 sudo journalctl -u ssh
@@ -93,7 +93,7 @@ sudo fail2ban-client status sshd
 curl --connect-to 127.0.0.1:8080:127.0.0.1:80 -I http://127.0.0.1:8080/
 ```
 
-To create the account and group requested during peer evaluation:
+Pour créer le compte et le groupe demandés pendant l'évaluation :
 
 ```sh
 sudo groupadd evaluation
@@ -102,30 +102,30 @@ sudo passwd newuser
 sudo chage -l newuser
 ```
 
-### Signature and evaluation
+### Signature et évaluation
 
-The virtual disk is deliberately excluded from Git. After the final VM shutdown, its SHA-1 signature is stored in `signature.txt`:
+Le disque virtuel est volontairement exclu de Git. Après l'arrêt final de la VM, sa signature SHA-1 est enregistrée dans `signature.txt` :
 
 ```sh
 sha1sum "$HOME/VirtualBox VMs/Born2beRoot/Born2beRoot.vdi"
-VBoxManage snapshot Born2beRoot list  # no snapshots before evaluation
+VBoxManage snapshot Born2beRoot list  # aucun snapshot avant l'évaluation
 ```
 
-Starting or modifying the VM changes the disk and therefore its signature. Keep the submitted machine powered off before signature verification. A separate disk copy can be retained for later evaluations; snapshots must be absent at the beginning of each defense.
+Démarrer ou modifier la VM change son disque et donc sa signature. Conservez la machine rendue éteinte avant la vérification de la signature. Une copie séparée du disque peut être conservée pour les évaluations suivantes ; aucun snapshot ne doit exister au début de chaque soutenance.
 
-## Resources
+## Resources — Ressources
 
-- [Debian installation guide and preseeding example](https://www.debian.org/releases/stable/example-preseed.txt)
-- [Oracle VirtualBox User Manual](https://www.virtualbox.org/manual/)
-- [Debian AppArmor documentation](https://wiki.debian.org/AppArmor)
-- [Debian UFW documentation](https://wiki.debian.org/Uncomplicated%20Firewall%20%28ufw%29)
-- [`sudoers` manual](https://www.sudo.ws/docs/man/sudoers.man/)
-- [`pam_pwquality` manual](https://manpages.debian.org/stable/libpam-pwquality/pam_pwquality.8.en.html)
-- [WordPress installation documentation](https://developer.wordpress.org/advanced-administration/before-install/howto-install/)
-- [lighttpd documentation](https://redmine.lighttpd.net/projects/lighttpd/wiki/Docs)
-- [Fail2ban documentation](https://github.com/fail2ban/fail2ban/wiki)
-- [Preseeding full-disk encryption](https://www.linuxjournal.com/content/preseeding-full-disk-encryption)
+- [Guide d'installation Debian et exemple de preseed](https://www.debian.org/releases/stable/example-preseed.txt)
+- [Manuel utilisateur Oracle VirtualBox](https://www.virtualbox.org/manual/)
+- [Documentation AppArmor pour Debian](https://wiki.debian.org/AppArmor)
+- [Documentation UFW pour Debian](https://wiki.debian.org/Uncomplicated%20Firewall%20%28ufw%29)
+- [Manuel de `sudoers`](https://www.sudo.ws/docs/man/sudoers.man/)
+- [Manuel de `pam_pwquality`](https://manpages.debian.org/stable/libpam-pwquality/pam_pwquality.8.en.html)
+- [Documentation d'installation de WordPress](https://developer.wordpress.org/advanced-administration/before-install/howto-install/)
+- [Documentation de lighttpd](https://redmine.lighttpd.net/projects/lighttpd/wiki/Docs)
+- [Documentation de Fail2ban](https://github.com/fail2ban/fail2ban/wiki)
+- [Préconfiguration du chiffrement complet du disque](https://www.linuxjournal.com/content/preseeding-full-disk-encryption)
 
-### Use of AI
+### Utilisation de l'IA
 
-AI was used to draft the VirtualBox/preseed automation, Debian security configuration, monitoring and validation scripts, and this documentation. Static checks and ISO generation were performed during preparation; the supplied validation scripts test the resulting VM locally. No AI service is required by the server at runtime.
+L'IA a été utilisée pour rédiger l'automatisation VirtualBox/preseed, la configuration de sécurité Debian, les scripts de surveillance et de validation ainsi que cette documentation. Des contrôles statiques et la génération de l'ISO ont été réalisés pendant la préparation ; les scripts de validation fournis testent la VM obtenue sur la machine locale. Aucun service d'IA n'est nécessaire au fonctionnement du serveur.
